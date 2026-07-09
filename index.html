@@ -270,10 +270,10 @@
       sync();
     });
 
-    // Direct-submit endpoint. Paste a free Web3Forms access key (tied to
-    // lenwoodjr@gmail.com) to send requests straight to the inbox with no
-    // email-app step. Until then, the form falls back to a prefilled draft.
-    var WEB3FORMS_KEY = 'PASTE_WEB3FORMS_ACCESS_KEY';
+    // Direct-submit endpoint: the shared OneLove tracking backend (Google Apps
+    // Script; see cst-rebuild/tracking-backend.gs). A {kind:'request'} POST logs
+    // the request to the Requests sheet and emails Dr. Gibson an approve link.
+    var REQUEST_ENDPOINT = 'https://script.google.com/macros/s/AKfycby5bv49s8z-oA525hit-LnvfgHDam4hUrSmsN79huqC-rnxMFJpB7QbI0isnjdjxQ/exec';
     var send = document.getElementById('rq-send');
     var sent = document.getElementById('rq-sent');
     var show = function (msg, ok) { if (sent) { sent.textContent = msg; sent.style.color = ok === false ? 'var(--red)' : 'var(--green)'; sent.style.display = 'block'; } };
@@ -287,20 +287,17 @@
       var val = function (id) { var el = document.getElementById(id); return el ? (el.value || '').trim() : ''; };
       var nm = val('rq-name'), em = val('rq-email'), ex = val('rq-exam'), note = val('rq-note');
       if (!nm || !em) { alert('Please add your name and email so Dr. Gibson can send your code.'); return; }
-      var configured = WEB3FORMS_KEY && WEB3FORMS_KEY.indexOf('PASTE_') !== 0;
-      if (!configured) { mailtoFallback(nm, em, ex, note); show('✓ Your email draft is open — hit send and I’ll reply with your code.'); return; }
-      var label = send.innerHTML; send.disabled = true; send.textContent = 'Sending…';
-      fetch('https://api.web3forms.com/submit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({ access_key: WEB3FORMS_KEY, subject: 'Exam Prep access request — ' + nm, from_name: 'OneLove Exam Prep', name: nm, email: em, exam: ex, note: note, botcheck: '' })
-      }).then(function (r) { return r.json(); }).then(function (d) {
-        if (d && d.success) { send.style.display = 'none'; show('✓ Request sent — your access code will be emailed to you shortly.'); }
-        else { throw new Error('web3forms'); }
-      }).catch(function () {
-        send.disabled = false; send.innerHTML = label;
-        mailtoFallback(nm, em, ex, note); show('✓ Your email draft is open — hit send and I’ll reply with your code.');
-      });
+      send.disabled = true; send.textContent = 'Sending…';
+      var body = JSON.stringify({ kind: 'request', name: nm, email: em, exam: ex, note: note, timestamp: new Date().toISOString() });
+      // text/plain avoids a CORS preflight; Apps Script accepts it and the
+      // response is opaque (mode:'no-cors'), so success is optimistic — same
+      // fire-and-forget pattern as the apps' login/telemetry logging.
+      fetch(REQUEST_ENDPOINT, { method: 'POST', mode: 'no-cors', body: new Blob([body], { type: 'text/plain' }), keepalive: true })
+        .then(function () { send.style.display = 'none'; show('✓ Request sent — your access code will be emailed to you shortly.'); })
+        .catch(function () {
+          send.disabled = false; send.textContent = 'Send my request →';
+          mailtoFallback(nm, em, ex, note); show('✓ Your email draft is open — hit send and I’ll reply with your code.');
+        });
     });
   })();
 </script>
