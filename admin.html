@@ -14,6 +14,7 @@
     --text:#241a10; --muted:#6e6353; --border:#e6d8bf;
     --accent:#c2531f; --accent-2:#a14a1f; --accent-bg:#f6e2cf;
     --green:#3d6b3d; --green-bg:#e6eddd; --red:#a8453a; --red-bg:#f4ddd6;
+    --amber:#8a6116; --amber-bg:#f3e7c8;
     --shadow:0 4px 24px rgba(36,26,16,0.08);
   }
   * { box-sizing:border-box; }
@@ -45,6 +46,17 @@
   .err { color:var(--red); font-weight:600; font-size:13.5px; }
   .hint { font-size:12.5px; color:var(--muted); line-height:1.6; }
   .hint code { background:var(--accent-bg); padding:1px 6px; border-radius:6px; }
+  .badge { display:inline-block; font-size:11px; font-weight:700; padding:2px 9px; border-radius:99px; }
+  .badge.ready { background:var(--green-bg); color:var(--green); }
+  .badge.borderline { background:var(--amber-bg); color:var(--amber); }
+  .badge.notyet { background:var(--red-bg); color:var(--red); }
+  .heat { display:inline-block; min-width:52px; text-align:center; font-weight:700; font-variant-numeric:tabular-nums; padding:3px 8px; border-radius:8px; }
+  .heat.hi { background:var(--green-bg); color:var(--green); }
+  .heat.mid { background:var(--amber-bg); color:var(--amber); }
+  .heat.lo { background:var(--red-bg); color:var(--red); }
+  .heat.none { background:transparent; color:var(--muted); font-weight:400; }
+  .cohort-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px; margin-bottom:16px; }
+  h3.sec { margin:0 0 10px; font-size:15px; font-weight:800; }
 </style>
 </head>
 <body>
@@ -114,13 +126,43 @@
     document.getElementById('codes').innerHTML = '<div style="overflow-x:auto;margin-top:14px"><table><thead><tr><th>Code</th><th>Name</th><th>Email</th><th>Apps</th><th>Uses</th><th>Last used</th><th>Status</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
 
+  var verdictBadge = function (v) {
+    if (v == null || v === '') return '<span class="dim">—</span>';
+    var s = String(v).toLowerCase(), cls = s.indexOf('ready') === 0 ? 'ready' : (s.indexOf('border') >= 0 ? 'borderline' : 'notyet');
+    return '<span class="badge ' + cls + '">' + esc(v) + '</span>';
+  };
+  var heatCell = function (pct) {
+    if (pct == null) return '<span class="heat none">—</span>';
+    var cls = pct >= 80 ? 'hi' : (pct >= 60 ? 'mid' : 'lo');
+    return '<span class="heat ' + cls + '">' + esc(pct) + '%</span>';
+  };
+
   function render(data) {
     var appsHtml = Object.keys(data.apps || {}).sort().map(function (a) {
       var s = data.apps[a];
+      var readiness = (s.readyCount || s.borderlineCount || s.notYetCount)
+        ? '<br><span class="pos"><b>' + (s.readyCount || 0) + '</b> ready</span> · <b>' + (s.borderlineCount || 0) + '</b> borderline · <span class="neg"><b>' + (s.notYetCount || 0) + '</b> not yet</span>'
+        : '';
+      var pass = s.passRate != null ? '<br>pass rate <b>' + s.passRate + '%</b> <span class="dim">(of ' + (s.passN || 0) + ' with signal)</span>' : '';
       return '<div class="app-card"><div class="nm">' + esc(a || '(unknown app)') + '</div><div class="st">'
         + '<b>' + s.users + '</b> users · <b>' + s.pretests + '</b> pretests · <b>' + s.posttests + '</b> post-tests'
-        + (s.avgGrowth != null ? ' · avg growth <b>' + (s.avgGrowth > 0 ? '+' : '') + s.avgGrowth + '%</b>' : '') + '</div></div>';
+        + (s.avgGrowth != null ? ' · avg growth <b>' + (s.avgGrowth > 0 ? '+' : '') + s.avgGrowth + '%</b>' : '')
+        + pass + readiness + '</div></div>';
     }).join('');
+
+    // cohort domain heat-map: one table per app that reported byDomain data
+    var heatHtml = Object.keys(data.apps || {}).sort().filter(function (a) {
+      return data.apps[a].domains && Object.keys(data.apps[a].domains).length;
+    }).map(function (a) {
+      var doms = data.apps[a].domains;
+      var trs = Object.keys(doms).sort(function (x, y) { return doms[x].avg - doms[y].avg; }).map(function (dk) {
+        return '<tr><td>' + esc(dk) + '</td><td>' + heatCell(doms[dk].avg) + '</td><td class="num">' + esc(doms[dk].n) + '</td></tr>';
+      }).join('');
+      return '<div class="card"><h3 class="sec">' + esc(a) + ' — cohort domain accuracy</h3>'
+        + '<p class="hint" style="margin:0 0 10px">Average per-user accuracy by domain (weakest first). Red/amber rows are the content the cohort misses most.</p>'
+        + '<div style="overflow-x:auto"><table><thead><tr><th>Domain</th><th>Avg accuracy</th><th>Users (N)</th></tr></thead><tbody>' + trs + '</tbody></table></div></div>';
+    }).join('');
+    heatHtml = heatHtml ? '<div class="cohort-grid">' + heatHtml + '</div>' : '';
 
     var rows = (data.users || []).map(function (u) {
       var growth = u.growth == null ? '<span class="dim">—</span>'
@@ -132,13 +174,18 @@
         + '<td class="num">' + esc(u.modulesCompleted) + '</td>'
         + '<td>' + (u.quizzes ? '<span class="num">' + esc(u.quizzes) + '</span> <span class="dim">(avg ' + esc(u.quizAvg) + '%)</span>' : '<span class="dim">—</span>') + '</td>'
         + '<td class="num">' + esc(u.crDone || 0) + '</td>'
+        + '<td>' + verdictBadge(u.readinessVerdict) + (u.readiness != null ? ' <span class="dim">' + esc(u.readiness) + (u.readinessBar != null ? '/' + esc(u.readinessBar) : '') + '</span>' : '') + '</td>'
+        + '<td>' + (u.examPass == null && u.examScaled == null ? '<span class="dim">—</span>'
+            : (u.examPass === true ? '<span class="num pos">PASS</span>' : (u.examPass === false ? '<span class="num neg">not yet</span>' : ''))
+              + (u.examScaled != null ? ' <span class="dim">' + esc(u.examScaled) + '</span>' : '')) + '</td>'
         + '<td class="dim">' + esc((u.weak || []).slice(0, 3).join(', ')) + ((u.weak || []).length > 3 ? '…' : '') + '</td></tr>';
     }).join('');
 
     $('out').innerHTML = '<div class="apps">' + appsHtml + '</div>'
+      + heatHtml
       + '<div class="card" style="overflow-x:auto"><table><thead><tr>'
-      + '<th>User</th><th>App</th><th>Last seen</th><th>Logins</th><th>Pretest</th><th>Post</th><th>Growth</th><th>Modules</th><th>Quizzes</th><th>CRs</th><th>Weak areas (pretest)</th>'
-      + '</tr></thead><tbody>' + (rows || '<tr><td colspan="11" class="dim">No data yet — events appear as users study.</td></tr>') + '</tbody></table>'
+      + '<th>User</th><th>App</th><th>Last seen</th><th>Logins</th><th>Pretest</th><th>Post</th><th>Growth</th><th>Modules</th><th>Quizzes</th><th>CRs</th><th>Readiness</th><th>Latest exam</th><th>Weak areas (pretest)</th>'
+      + '</tr></thead><tbody>' + (rows || '<tr><td colspan="13" class="dim">No data yet — events appear as users study.</td></tr>') + '</tbody></table>'
       + '<p class="hint" style="margin:12px 0 0">Generated ' + when(data.generatedAt) + ' · raw rows live in the Google Sheet (Logins + Events tabs).</p></div>';
   }
 
